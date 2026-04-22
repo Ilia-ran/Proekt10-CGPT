@@ -1,7 +1,6 @@
 import re
 from io import BytesIO
 
-import easyocr
 import numpy as np
 import pandas as pd
 import streamlit as st
@@ -9,78 +8,62 @@ from PIL import Image, ImageDraw
 
 st.set_page_config(page_title="OCR за добавки", page_icon="🔎", layout="wide")
 
-# Примерен списък с кодове/добавки за проверка.
-# Може да се разширява според нуждите.
 ADDITIVE_DB = {
-    "E621": {
-        "name": "Мононатриев глутамат",
-        "risk": "Потенциално нежелана добавка за някои потребители",
-    },
-    "E620": {
-        "name": "Глутаминова киселина",
-        "risk": "Добавка за проверка",
-    },
-    "E627": {
-        "name": "Динатриев гуанилат",
-        "risk": "Добавка за проверка",
-    },
-    "E631": {
-        "name": "Динатриев инозинат",
-        "risk": "Добавка за проверка",
-    },
-    "E635": {
-        "name": "Динатриев 5-рибонуклеотид",
-        "risk": "Добавка за проверка",
-    },
-    "E950": {
-        "name": "Ацесулфам K",
-        "risk": "Подсладител за проверка",
-    },
-    "E951": {
-        "name": "Аспартам",
-        "risk": "Подсладител за проверка",
-    },
-    "E952": {
-        "name": "Цикламова киселина и соли",
-        "risk": "Подсладител за проверка",
-    },
-    "E954": {
-        "name": "Захарин",
-        "risk": "Подсладител за проверка",
-    },
-    "E955": {
-        "name": "Сукралоза",
-        "risk": "Подсладител за проверка",
-    },
+    "E621": {"name": "Мононатриев глутамат", "risk": "Потенциално нежелана добавка за някои потребители"},
+    "E620": {"name": "Глутаминова киселина", "risk": "Добавка за проверка"},
+    "E627": {"name": "Динатриев гуанилат", "risk": "Добавка за проверка"},
+    "E631": {"name": "Динатриев инозинат", "risk": "Добавка за проверка"},
+    "E635": {"name": "Динатриев 5-рибонуклеотид", "risk": "Добавка за проверка"},
+    "E950": {"name": "Ацесулфам K", "risk": "Подсладител за проверка"},
+    "E951": {"name": "Аспартам", "risk": "Подсладител за проверка"},
+    "E952": {"name": "Цикламова киселина и соли", "risk": "Подсладител за проверка"},
+    "E954": {"name": "Захарин", "risk": "Подсладител за проверка"},
+    "E955": {"name": "Сукралоза", "risk": "Подсладител за проверка"},
 }
 
 
 @st.cache_resource
-def load_reader() -> easyocr.Reader:
-    return easyocr.Reader(["bg", "en"], gpu=False)
+def load_reader():
+    try:
+        import easyocr
+    except ModuleNotFoundError:
+        st.error(
+            "Липсва пакетът 'easyocr'. Добави requirements.txt в root на проекта и redeploy."
+        )
+        st.code(
+            "streamlit\n"
+            "easyocr\n"
+            "torch\n"
+            "torchvision\n"
+            "pillow\n"
+            "numpy\n"
+            "pandas\n"
+            "opencv-python-headless\n"
+        )
+        st.stop()
 
+    try:
+        return easyocr.Reader(["bg", "en"], gpu=False)
+    except Exception as e:
+        st.error(f"EasyOCR не можа да се инициализира: {e}")
+        st.stop()
 
 
 def normalize_text(text: str) -> str:
-    text = text.upper().replace(" ", "")
-    # Позволява разпознаване на варианти като E-621, E 621, 621
-    text = text.replace("-", "")
-    return text
-
+    return text.upper().replace(" ", "").replace("-", "")
 
 
 def find_additives(text: str):
     normalized = normalize_text(text)
     found = []
-    # Търси както E621, така и самостоятелно 621
     for code, info in ADDITIVE_DB.items():
         bare = code.replace("E", "")
-        patterns = [rf"\b{code}\b", rf"\b{bare}\b"]
-        for pattern in patterns:
-            if re.search(pattern, normalized):
+        candidates = [code, bare]
+        for candidate in candidates:
+            if candidate in normalized:
                 found.append({"code": code, **info})
                 break
-    # Премахване на дубликати
+
     unique = []
     seen = set()
     for item in found:
@@ -88,7 +71,6 @@ def find_additives(text: str):
             seen.add(item["code"])
             unique.append(item)
     return unique
-
 
 
 def draw_boxes(image: Image.Image, results):
@@ -105,13 +87,9 @@ def draw_boxes(image: Image.Image, results):
 
 
 st.title("OCR приложение за откриване на добавки")
-st.write(
-    "Качи снимка на етикет. Приложението разпознава текста с EasyOCR и търси кодове като E621 или 621."
-)
+st.write("Качи снимка на етикет. Приложението разпознава текста с EasyOCR и търси кодове като E621 или 621.")
 
-uploaded_file = st.file_uploader(
-    "Качи изображение", type=["png", "jpg", "jpeg", "webp", "bmp"]
-)
+uploaded_file = st.file_uploader("Качи изображение", type=["png", "jpg", "jpeg", "webp", "bmp"])
 
 with st.expander("Списък с проверявани кодове"):
     st.json(ADDITIVE_DB)
@@ -152,13 +130,6 @@ if uploaded_file is not None:
 
     with st.expander("Сурови OCR резултати"):
         raw_df = pd.DataFrame(
-            [
-                {
-                    "text": text,
-                    "confidence": conf,
-                    "box": box,
-                }
-                for box, text, conf in results
-            ]
+            [{"text": text, "confidence": conf, "box": box} for box, text, conf in results]
         )
         st.dataframe(raw_df, use_container_width=True)
